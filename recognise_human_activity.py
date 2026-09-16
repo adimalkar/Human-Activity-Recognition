@@ -24,6 +24,7 @@ param = Parameters()
 # old frames will pop
 # out of the deque
 captures = deque(maxlen=param.SAMPLE_DURATION)
+recent_predictions = deque(maxlen=6)
 
 # load the human activity recognition model
 print("[INFO] loading human activity recognition model...")
@@ -70,13 +71,33 @@ while True:
     # Forward pass through model to make prediction
     net.setInput(imageBlob)
     outputs = net.forward()
-    # Index the maximum probability
-    label = param.CLASSES[np.argmax(outputs)]
+    
+    # Numerically stable softmax to compute confidence probabilities
+    logits = outputs[0]
+    exp_logits = np.exp(logits - np.max(logits))
+    probabilities = exp_logits / np.sum(exp_logits)
+    
+    top_idx = int(np.argmax(probabilities))
+    confidence = float(probabilities[top_idx])
+    raw_label = param.CLASSES[top_idx]
+    
+    # Filter by confidence threshold to suppress noise during transitions/idle states
+    CONFIDENCE_THRESHOLD = 0.30
+    if confidence >= CONFIDENCE_THRESHOLD:
+        recent_predictions.append(raw_label)
+    else:
+        recent_predictions.append("Uncertain")
+        
+    # Temporal smoothing: majority vote across rolling window
+    smoothed_label = max(set(recent_predictions), key=recent_predictions.count)
+    display_text = f"{smoothed_label} ({confidence * 100:.1f}%)" if smoothed_label != "Uncertain" else "Uncertain / Idle"
 
-    # Show the predicted activity
-    cv2.rectangle(capture, (0, 0), (300, 40), (255, 255, 255), -1)
-    cv2.putText(capture, label, (10, 25), cv2.FONT_HERSHEY_SIMPLEX,
-                0.8, (0, 0, 0), 2)
+    # Show the predicted activity with dynamic banner width
+    banner_width = max(340, len(display_text) * 14 + 20)
+    cv2.rectangle(capture, (0, 0), (banner_width, 45), (20, 20, 20), -1)
+    cv2.rectangle(capture, (0, 0), (banner_width, 45), (0, 255, 120), 2)
+    cv2.putText(capture, display_text, (12, 30), cv2.FONT_HERSHEY_SIMPLEX,
+                0.75, (255, 255, 255), 2)
 
     # Display it on the screen
     cv2.imshow("Human Activity Recognition", capture)
@@ -86,11 +107,6 @@ while True:
     if key == ord("q"):
         break
 
-# ========================RUN COMMAND==========================
-# python recognise_human_activity.py
-#Sets an handler function, you can comment it if you don't need it.
-signal.signal(signal.SIGALRM,handler_function) 
-
-#Sets an alarm in 10 seconds
-#If uncaught will terminate your process.
-signal.alarm(10)
+# Clean up video capture resources
+vs.release()
+cv2.destroyAllWindows()
